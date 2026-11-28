@@ -64,7 +64,9 @@ export function VideoGallery({ filter, title = true }: { filter: MediaFilter; ti
               onPointerEnter={(e) => e.pointerType === "mouse" && setPreview(v.id)}
               onPointerLeave={() => setPreview((p) => (p === v.id ? null : p))}
               className="group relative block w-full overflow-hidden rounded-2xl bg-black text-left focus-visible:outline-3 focus-visible:outline-gold-400"
-              style={{ aspectRatio: v.width && v.height ? `${v.width}/${v.height}` : "9/16" }}
+              // Verticales y cuadrados (p. ej. videos IA 1:1) comparten el formato 9:16 para que la fila quede pareja;
+              // el póster y la vista previa se recortan con object-cover.
+              style={{ aspectRatio: v.orientation === "horizontal" && v.width && v.height ? `${v.width}/${v.height}` : "9/16" }}
               aria-label={`${t("Reproducir", "Play")} ${v.title ?? "video"}`}
             >
               {v.posterUrl && (
