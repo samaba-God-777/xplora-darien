@@ -8,7 +8,8 @@ COPY backend/Cargo.toml backend/Cargo.lock backend/
 RUN mkdir -p backend/src && echo 'fn main(){}' > backend/src/main.rs && echo '' > backend/src/lib.rs \
  && cd backend && cargo build --release && rm -rf src target/release/deps/xplora*
 COPY backend/src backend/src
-RUN cd backend && cargo build --release
+# touch: el código copiado puede ser más antiguo que el binario de relleno y cargo no lo recompilaría.
+RUN cd backend && touch src/main.rs src/lib.rs && cargo build --release
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg && rm -rf /var/lib/apt/lists/* \
