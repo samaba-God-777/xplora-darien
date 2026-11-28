@@ -1,0 +1,34 @@
+# XPLORA DARIÉN · producción en un servidor propio (AWS EC2, Oracle Cloud u otro VPS)
+# Se usa junto al docker-compose.yml base:
+#   docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build
+# Caddy publica el sitio con HTTPS automático (Let's Encrypt) en el dominio $DOMAIN:
+#   https://$DOMAIN/          → frontend (Next.js)
+#   https://$DOMAIN/api/...   → API Rust
+#   https://$DOMAIN/files/... → archivos propios servidos por la API
+services:
+  db:
+    restart: unless-stopped
+  api:
+    restart: unless-stopped
+  web:
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?defina DOMAIN en .env}
+    volumes:
+      - ./infrastructure/server/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - web
+      - api
+
+volumes:
+  caddy_data:
+  caddy_config:
