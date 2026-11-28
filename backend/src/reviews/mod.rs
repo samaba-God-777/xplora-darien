@@ -32,8 +32,10 @@ pub struct ReviewInput {
     pub country: Option<String>,
     /// Código de reserva (XD-…) para marcarla como viaje verificado.
     pub booking_code: Option<String>,
-    /// Slug del paquete o destino comentado (si no hay reserva).
+    /// Slug del paquete comentado (si no hay reserva).
     pub package: Option<String>,
+    /// Slug del lugar visitado que se califica (cascada, pueblo, playa…).
+    pub destination: Option<String>,
     #[serde(default = "es")]
     pub locale: String,
 }
@@ -63,14 +65,26 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, Json(b): 
             "no encontramos un viaje realizado con ese código y correo; puedes enviar tu opinión sin código".into(),
         ));
     }
+    let destination = b.destination.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    let destination_id: Option<Uuid> = match destination {
+        Some(slug) => Some(
+            sqlx::query_scalar("SELECT id FROM destinations WHERE slug = $1 AND status = 'published'")
+                .bind(slug)
+                .fetch_optional(&state.db)
+                .await?
+                .ok_or(AppError::NotFound("destino"))?,
+        ),
+        None => None,
+    };
     let res = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO reviews (author_name, email, rating, body, country, booking_id, package_id, verified, is_testimonial, status, locale)
+        "INSERT INTO reviews (author_name, email, rating, body, country, booking_id, package_id, destination_id, verified, is_testimonial, status, locale)
          VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, (SELECT id FROM tour_packages WHERE slug = $8 AND status = 'published')),
-                 $9, true, 'draft', $10) RETURNING id",
+                 $11, $9, true, 'draft', $10) RETURNING id",
     )
     .bind(b.name.trim()).bind(b.email.trim()).bind(b.rating).bind(b.body.trim()).bind(&b.country)
     .bind(booking.map(|x| x.0)).bind(booking.map(|x| x.1)).bind(&b.package).bind(booking.is_some())
     .bind(if b.locale == "en" { "en" } else { "es" })
+    .bind(destination_id)
     .fetch_one(&state.db)
     .await;
     let id = match res {
@@ -86,6 +100,8 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, Json(b): 
 #[derive(Deserialize, IntoParams)]
 pub struct TestimonialQuery {
     pub package: Option<String>,
+    /// Slug del lugar: solo sus opiniones y su promedio.
+    pub destination: Option<String>,
     #[serde(default = "twelve")]
     pub limit: i64,
 }
@@ -98,18 +114,21 @@ fn twelve() -> i64 {
 pub async fn public_list(State(state): State<AppState>, Query(q): Query<TestimonialQuery>) -> AppResult<Json<Value>> {
     let v: Value = sqlx::query_scalar(
         "WITH r AS (SELECT rv.* FROM reviews rv LEFT JOIN tour_packages p ON p.id = rv.package_id
-                    WHERE rv.status = 'published' AND ($1::text IS NULL OR p.slug = $1))
+                    LEFT JOIN destinations d ON d.id = rv.destination_id
+                    WHERE rv.status = 'published' AND ($1::text IS NULL OR p.slug = $1) AND ($3::text IS NULL OR d.slug = $3))
          SELECT jsonb_build_object(
            'count', (SELECT count(*) FROM r),
            'average', (SELECT round(avg(rating)::numeric, 1)::text FROM r),
            'items', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', x.id, 'name', x.author_name, 'country', x.country,
                 'rating', x.rating, 'body', x.body, 'verified', x.verified, 'date', x.created_at::date,
-                'package', (SELECT jsonb_build_object('slug', p.slug, 'name', p.name) FROM tour_packages p WHERE p.id = x.package_id))
+                'package', (SELECT jsonb_build_object('slug', p.slug, 'name', p.name) FROM tour_packages p WHERE p.id = x.package_id),
+                'destination', (SELECT jsonb_build_object('slug', d.slug, 'name', d.name) FROM destinations d WHERE d.id = x.destination_id))
               ORDER BY x.verified DESC, x.created_at DESC)
              FROM (SELECT * FROM r ORDER BY verified DESC, created_at DESC LIMIT $2) x), '[]'))",
     )
     .bind(&q.package)
     .bind(q.limit.clamp(1, 50))
+    .bind(&q.destination)
     .fetch_one(&state.db)
     .await?;
     Ok(Json(v))
@@ -129,7 +148,8 @@ pub async fn admin_list(State(state): State<AppState>, user: AuthUser, Query(q):
         "SELECT jsonb_build_object('id', r.id, 'name', r.author_name, 'email', r.email, 'country', r.country, 'rating', r.rating,
             'body', r.body, 'verified', r.verified, 'status', r.status, 'createdAt', r.created_at,
             'booking', (SELECT code FROM bookings b WHERE b.id = r.booking_id),
-            'package', (SELECT name FROM tour_packages p WHERE p.id = r.package_id))
+            'package', (SELECT name FROM tour_packages p WHERE p.id = r.package_id),
+            'destination', (SELECT name FROM destinations d WHERE d.id = r.destination_id))
          FROM reviews r WHERE ($1::text IS NULL OR r.status::text = $1) ORDER BY r.created_at DESC LIMIT 200",
     )
     .bind(q.status)

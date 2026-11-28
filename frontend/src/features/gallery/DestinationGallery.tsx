@@ -10,6 +10,7 @@ import { isOptimizable, useGalleryDestinations } from "./api";
 import { MasonryGallery } from "./MasonryGallery";
 import { VideoGallery } from "./VideoGallery";
 import { useT } from "@/i18n/locale";
+import { DestinationRating, DestinationReviews } from "@/features/site/pages";
 
 interface DestinationDetail {
   packages: { slug: string; name: string; days: number; nights: number }[];
@@ -44,6 +45,7 @@ export function DestinationGallery({ slug }: { slug: string }) {
               <h1 className="mt-3 font-display text-5xl leading-none sm:text-7xl">{d.name}</h1>
               <p className="mt-5 max-w-2xl text-lg text-white/85">{d.summary}</p>
               <p className="mt-3 text-sm text-white/60">{d.photos} {t("fotografías", "photos")} · {d.videos} videos</p>
+              <DestinationRating slug={d.slug} className="mt-3 text-white/90" />
               <div className="mt-7 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                 <Link href={`/mapa?lugar=${d.slug}`} className="inline-flex items-center justify-center gap-2 rounded-full bg-gold-400 px-6 py-3 text-xs font-extrabold uppercase tracking-[0.14em] text-forest-950 hover:bg-gold-300">
                   <Map className="size-4" /> {t("Conoce este destino", "Discover this destination")}
@@ -77,6 +79,7 @@ export function DestinationGallery({ slug }: { slug: string }) {
           </p>
         </div>
       </section>
+      <DestinationReviews slug={slug} name={d?.name} />
     </main>
   );
 }

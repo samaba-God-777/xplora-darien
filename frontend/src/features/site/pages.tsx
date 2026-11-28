@@ -6,7 +6,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, BadgeCheck, CheckCircle2, Loader2, Star } from "lucide-react";
+import { ArrowLeft, BadgeCheck, CheckCircle2, Loader2, MapPin, Star } from "lucide-react";
 import { ApiError, apiGet } from "@/services/api";
 import { apiPost, usePackages } from "@/features/packages/api";
 import { Prose, useSite, type SiteSettings } from "./site";
@@ -41,11 +41,16 @@ export function InfoPage({ settingKey }: { settingKey: keyof SiteSettings }) {
 export interface Testimonial {
   id: string; name: string; country: string | null; rating: number; body: string; verified: boolean; date: string;
   package: { slug: string; name: string } | null;
+  destination: { slug: string; name: string } | null;
 }
-export function useTestimonials(pkg?: string, limit = 12) {
+export function useTestimonials(pkg?: string, limit = 12, destination?: string) {
   return useQuery({
-    queryKey: ["testimonials", pkg, limit],
-    queryFn: ({ signal }) => apiGet<{ count: number; average: string | null; items: Testimonial[] }>(`/testimonials?limit=${limit}${pkg ? `&package=${pkg}` : ""}`, { signal }),
+    queryKey: ["testimonials", pkg, limit, destination],
+    queryFn: ({ signal }) =>
+      apiGet<{ count: number; average: string | null; items: Testimonial[] }>(
+        `/testimonials?limit=${limit}${pkg ? `&package=${pkg}` : ""}${destination ? `&destination=${destination}` : ""}`,
+        { signal },
+      ),
     staleTime: 5 * 60_000,
   });
 }
@@ -59,7 +64,7 @@ export function Stars({ n, size = "size-4" }: { n: number; size?: string }) {
   );
 }
 
-export function TestimonialCard({ t }: { t: Testimonial }) {
+export function TestimonialCard({ t, showPlace = true }: { t: Testimonial; showPlace?: boolean }) {
   const { t: tr } = useT();
   return (
     <figure className="flex h-full flex-col rounded-3xl bg-white p-6 ring-1 ring-forest-900/5">
@@ -68,6 +73,11 @@ export function TestimonialCard({ t }: { t: Testimonial }) {
       <figcaption className="mt-5 text-sm">
         <span className="font-semibold text-forest-900">{t.name}</span>
         {t.country && <span className="text-earth-600"> · {t.country}</span>}
+        {showPlace && t.destination && (
+          <Link href={`/galeria/destino/${t.destination.slug}`} className="mt-1 flex items-center gap-1 text-xs font-semibold text-forest-800 hover:underline">
+            <MapPin className="size-3.5" /> {t.destination.name}
+          </Link>
+        )}
         {t.verified && <span className="mt-1 flex items-center gap-1 text-xs font-semibold text-forest-800"><BadgeCheck className="size-4" /> {tr("Viaje verificado", "Verified trip")}{t.package ? ` · ${t.package.name}` : ""}</span>}
       </figcaption>
     </figure>
@@ -107,36 +117,13 @@ const makeReviewSchema = (t: (es: string, en: string) => string) =>
     package: z.string().optional(),
   });
 type ReviewSchema = ReturnType<typeof makeReviewSchema>;
-type ReviewForm = z.input<ReviewSchema>;
+type ReviewFormValues = z.input<ReviewSchema>;
 type ReviewParsed = z.output<ReviewSchema>;
 
 /** /opiniones: testimonios publicados + formulario (moderado antes de publicarse). */
 export function ReviewsPage() {
   const { data } = useTestimonials(undefined, 50);
-  const pkgs = usePackages();
-  const [done, setDone] = useState<{ verified: boolean } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const { locale, t } = useT();
-  const { register, handleSubmit, setValue, control, formState } = useForm<ReviewForm, unknown, ReviewParsed>({
-    resolver: zodResolver(makeReviewSchema(t)),
-    defaultValues: { rating: 0, country: "PA", booking_code: "", package: "" },
-  });
-  const rating = Number(useWatch({ control, name: "rating" }));
-  const onSubmit = handleSubmit(async (v) => {
-    setErr(null);
-    try {
-      const r = await apiPost<{ verified: boolean }>("/reviews", {
-        ...v, locale, country: v.country || undefined, booking_code: v.booking_code || undefined, package: v.package || undefined,
-      });
-      setDone(r);
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : t("No se pudo enviar", "Could not send"));
-    }
-  });
-  const field = "w-full rounded-xl border border-forest-900/15 bg-white px-3.5 py-2.5 text-base outline-none focus:border-forest-700 sm:text-sm";
-  const lbl = "mb-1 block text-xs font-bold uppercase tracking-wider text-forest-800";
-  const e = (m?: string) => m && <p className="mt-1 text-xs text-red-700">{m}</p>;
-
+  const { t } = useT();
   return (
     <main className="bg-sand-50 px-5 py-12 sm:px-10">
       <div className="mx-auto max-w-6xl">
@@ -148,54 +135,133 @@ export function ReviewsPage() {
             {data?.count === 0 && <p className="rounded-2xl bg-white p-8 text-earth-700 ring-1 ring-forest-900/5">{t("Aún no hay opiniones publicadas. ¿Viajaste con nosotros? Sé la primera persona en contarlo.", "No reviews published yet. Traveled with us? Be the first to share it.")}</p>}
             <ul className="grid gap-4 md:grid-cols-2">{data?.items.map((t) => <li key={t.id}><TestimonialCard t={t} /></li>)}</ul>
           </section>
-          <section className="h-fit rounded-3xl bg-white p-6 ring-1 ring-forest-900/5" aria-labelledby="dejar">
-            <h2 id="dejar" className="font-display text-3xl text-forest-900">{t("Deja tu opinión", "Leave a review")}</h2>
-            {done ? (
-              <div className="mt-4 space-y-2 text-sm">
-                <CheckCircle2 className="size-8 text-forest-700" />
-                <p className="font-semibold text-forest-900">{t("¡Gracias! Recibimos tu opinión.", "Thank you! We received your review.")}</p>
-                <p className="text-earth-700">{t("La publicaremos después de revisarla", "We'll publish it after reviewing it")}{done.verified ? t(", marcada como viaje verificado", ", marked as a verified trip") : ""}.</p>
-              </div>
-            ) : (
-              <form onSubmit={onSubmit} noValidate className="mt-4 space-y-4">
-                <fieldset>
-                  <legend className={lbl}>{t("Calificación", "Rating")}</legend>
-                  <div className="flex gap-1">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <button type="button" key={n} onClick={() => setValue("rating", n, { shouldValidate: true })} aria-label={t(`${n} estrellas`, `${n} stars`)} aria-pressed={rating === n}>
-                        <Star className={`size-8 ${n <= rating ? "fill-gold-400 text-gold-400" : "text-earth-300"}`} />
-                      </button>
-                    ))}
-                  </div>
-                  {e(formState.errors.rating?.message)}
-                </fieldset>
-                <div><label className={lbl} htmlFor="rn">{t("Nombre", "Name")}</label><input id="rn" className={field} autoComplete="name" {...register("name")} />{e(formState.errors.name?.message)}</div>
-                <div><label className={lbl} htmlFor="re">{t("Correo (no se publica)", "Email (not published)")}</label><input id="re" type="email" className={field} autoComplete="email" {...register("email")} />{e(formState.errors.email?.message)}</div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div><label className={lbl} htmlFor="rc">{t("País", "Country")}</label><input id="rc" maxLength={2} className={`${field} uppercase`} {...register("country", { setValueAs: (v: string) => v.toUpperCase() })} />{e(formState.errors.country?.message)}</div>
-                  <div>
-                    <label className={lbl} htmlFor="rp">{t("Paquete", "Tour")}</label>
-                    <select id="rp" className={field} {...register("package")}>
-                      <option value="">—</option>
-                      {pkgs.data?.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
-                    </select>
-                  </div>
-                </div>
-                <div><label className={lbl} htmlFor="rb">{t("Tu experiencia", "Your experience")}</label><textarea id="rb" rows={5} className={field} {...register("body")} />{e(formState.errors.body?.message)}</div>
-                <div>
-                  <label className={lbl} htmlFor="rk">{t("Código de reserva (opcional)", "Booking code (optional)")}</label>
-                  <input id="rk" className={field} placeholder="XD-2026-000001" {...register("booking_code")} />
-                  <p className="mt-1 text-xs text-earth-600">{t("Con tu código y el mismo correo de la reserva, tu opinión aparece como “viaje verificado”.", "With your code and the same email used for the booking, your review shows as a “verified trip”.")}</p>
-                </div>
-                {err && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</p>}
-                <button disabled={formState.isSubmitting} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gold-400 px-6 py-3 text-sm font-extrabold uppercase tracking-wider text-forest-950 hover:bg-gold-300 disabled:opacity-60">
-                  {formState.isSubmitting && <Loader2 className="size-4 animate-spin" />} {t("Enviar opinión", "Submit review")}
-                </button>
-              </form>
-            )}
-          </section>
+          <ReviewForm />
         </div>
       </div>
     </main>
+  );
+}
+
+/**
+ * Formulario para dejar una opinión con estrellas. Con `destination` califica ese lugar (cascada, pueblo, playa…);
+ * sin él, permite elegir un paquete. Toda opinión queda pendiente hasta que el equipo la publica en Admin → Opiniones.
+ */
+export function ReviewForm({ destination, placeName }: { destination?: string; placeName?: string }) {
+  const pkgs = usePackages();
+  const [done, setDone] = useState<{ verified: boolean } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const { locale, t } = useT();
+  const { register, handleSubmit, setValue, control, formState } = useForm<ReviewFormValues, unknown, ReviewParsed>({
+    resolver: zodResolver(makeReviewSchema(t)),
+    defaultValues: { rating: 0, country: "PA", booking_code: "", package: "" },
+  });
+  const rating = Number(useWatch({ control, name: "rating" }));
+  const onSubmit = handleSubmit(async (v) => {
+    setErr(null);
+    try {
+      const r = await apiPost<{ verified: boolean }>("/reviews", {
+        ...v, locale, country: v.country || undefined, booking_code: v.booking_code || undefined,
+        package: destination ? undefined : v.package || undefined, destination,
+      });
+      setDone(r);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : t("No se pudo enviar", "Could not send"));
+    }
+  });
+  const field = "w-full rounded-xl border border-forest-900/15 bg-white px-3.5 py-2.5 text-base outline-none focus:border-forest-700 sm:text-sm";
+  const lbl = "mb-1 block text-xs font-bold uppercase tracking-wider text-forest-800";
+  const e = (m?: string) => m && <p className="mt-1 text-xs text-red-700">{m}</p>;
+  const id = destination ? `dejar-${destination}` : "dejar";
+
+  return (
+    <section className="h-fit rounded-3xl bg-white p-6 ring-1 ring-forest-900/5" aria-labelledby={id}>
+      <h2 id={id} className="font-display text-3xl text-forest-900">
+        {placeName ? t(`¿Visitaste ${placeName}?`, `Visited ${placeName}?`) : t("Deja tu opinión", "Leave a review")}
+      </h2>
+      {placeName && <p className="mt-1 text-sm text-earth-700">{t("Califícalo y cuéntales a otros viajeros cómo te fue.", "Rate it and tell other travelers how it went.")}</p>}
+      {done ? (
+        <div className="mt-4 space-y-2 text-sm" role="status">
+          <CheckCircle2 className="size-8 text-forest-700" />
+          <p className="font-semibold text-forest-900">{t("¡Gracias! Recibimos tu opinión.", "Thank you! We received your review.")}</p>
+          <p className="text-earth-700">{t("La publicaremos después de revisarla", "We'll publish it after reviewing it")}{done.verified ? t(", marcada como viaje verificado", ", marked as a verified trip") : ""}.</p>
+        </div>
+      ) : (
+        <form onSubmit={onSubmit} noValidate className="mt-4 space-y-4">
+          <fieldset>
+            <legend className={lbl}>{t("Calificación", "Rating")}</legend>
+            <div className="flex gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button type="button" key={n} onClick={() => setValue("rating", n, { shouldValidate: true })} aria-label={t(`${n} estrellas`, `${n} stars`)} aria-pressed={rating === n}>
+                  <Star className={`size-8 ${n <= rating ? "fill-gold-400 text-gold-400" : "text-earth-300"}`} />
+                </button>
+              ))}
+            </div>
+            {e(formState.errors.rating?.message)}
+          </fieldset>
+          <div><label className={lbl} htmlFor={`${id}-n`}>{t("Nombre", "Name")}</label><input id={`${id}-n`} className={field} autoComplete="name" {...register("name")} />{e(formState.errors.name?.message)}</div>
+          <div><label className={lbl} htmlFor={`${id}-e`}>{t("Correo (no se publica)", "Email (not published)")}</label><input id={`${id}-e`} type="email" className={field} autoComplete="email" {...register("email")} />{e(formState.errors.email?.message)}</div>
+          <div className={destination ? "" : "grid grid-cols-2 gap-3"}>
+            <div><label className={lbl} htmlFor={`${id}-c`}>{t("País", "Country")}</label><input id={`${id}-c`} maxLength={2} className={`${field} uppercase`} {...register("country", { setValueAs: (v: string) => v.toUpperCase() })} />{e(formState.errors.country?.message)}</div>
+            {!destination && (
+              <div>
+                <label className={lbl} htmlFor={`${id}-p`}>{t("Paquete", "Tour")}</label>
+                <select id={`${id}-p`} className={field} {...register("package")}>
+                  <option value="">—</option>
+                  {pkgs.data?.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
+                </select>
+              </div>
+            )}
+          </div>
+          <div><label className={lbl} htmlFor={`${id}-b`}>{t("Tu experiencia", "Your experience")}</label><textarea id={`${id}-b`} rows={5} className={field} {...register("body")} />{e(formState.errors.body?.message)}</div>
+          <div>
+            <label className={lbl} htmlFor={`${id}-k`}>{t("Código de reserva (opcional)", "Booking code (optional)")}</label>
+            <input id={`${id}-k`} className={field} placeholder="XD-2026-000001" {...register("booking_code")} />
+            <p className="mt-1 text-xs text-earth-600">{t("Con tu código y el mismo correo de la reserva, tu opinión aparece como “viaje verificado”.", "With your code and the same email used for the booking, your review shows as a “verified trip”.")}</p>
+          </div>
+          {err && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</p>}
+          <button disabled={formState.isSubmitting} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gold-400 px-6 py-3 text-sm font-extrabold uppercase tracking-wider text-forest-950 hover:bg-gold-300 disabled:opacity-60">
+            {formState.isSubmitting && <Loader2 className="size-4 animate-spin" />} {t("Enviar opinión", "Submit review")}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+/** Opiniones de un lugar: promedio, opiniones publicadas y formulario para calificarlo. */
+export function DestinationReviews({ slug, name }: { slug: string; name?: string }) {
+  const { data } = useTestimonials(undefined, 20, slug);
+  const { t } = useT();
+  return (
+    <section id="opiniones" className="scroll-mt-20 bg-sand-100 px-5 py-16 sm:px-10" aria-labelledby={`op-${slug}`}>
+      <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[1fr_400px]">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-red-600">{t("Opiniones", "Reviews")}</p>
+          <h2 id={`op-${slug}`} className="mt-2 font-display text-4xl text-forest-900">{t("Lo que dicen quienes lo visitaron", "What visitors say")}</h2>
+          {data && data.count > 0 && (
+            <p className="mt-3 flex items-center gap-2 text-earth-700"><Stars n={Math.round(Number(data.average))} /> {data.average} / 5 · {data.count} {data.count === 1 ? t("opinión", "review") : t("opiniones", "reviews")}</p>
+          )}
+          {data?.count === 0 && (
+            <p className="mt-6 rounded-2xl bg-white p-8 text-earth-700 ring-1 ring-forest-900/5">
+              {t("Todavía nadie ha calificado este lugar. ¿Lo visitaste? Sé la primera persona en contarlo.", "Nobody has rated this place yet. Have you been? Be the first to share it.")}
+            </p>
+          )}
+          <ul className="mt-8 grid gap-4 md:grid-cols-2">{data?.items.map((r) => <li key={r.id}><TestimonialCard t={r} showPlace={false} /></li>)}</ul>
+        </div>
+        <ReviewForm destination={slug} placeName={name} />
+      </div>
+    </section>
+  );
+}
+
+/** Promedio de estrellas de un lugar, para la cabecera. No se muestra si aún no hay opiniones publicadas. */
+export function DestinationRating({ slug, className = "" }: { slug: string; className?: string }) {
+  const { data } = useTestimonials(undefined, 20, slug);
+  const { t } = useT();
+  if (!data || data.count === 0) return null;
+  return (
+    <a href="#opiniones" className={`inline-flex items-center gap-2 text-sm hover:underline ${className}`}>
+      <Stars n={Math.round(Number(data.average))} /> {data.average} · {data.count} {data.count === 1 ? t("opinión", "review") : t("opiniones", "reviews")}
+    </a>
   );
 }

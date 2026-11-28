@@ -8,7 +8,7 @@ import { Empty, ErrorText, PageHeader } from "./ui";
 
 interface Review {
   id: string; name: string; email: string | null; country: string | null; rating: number; body: string;
-  verified: boolean; status: "draft" | "published" | "archived"; createdAt: string; booking: string | null; package: string | null;
+  verified: boolean; status: "draft" | "published" | "archived"; createdAt: string; booking: string | null; package: string | null; destination: string | null;
 }
 const TABS = [["draft", "Por revisar"], ["published", "Publicadas"], ["archived", "Rechazadas"]] as const;
 
@@ -38,7 +38,7 @@ export function ReviewsAdmin() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="font-semibold text-forest-900">{r.name} {r.country && <span className="text-xs font-normal text-earth-600">({r.country})</span>}</p>
-                <p className="text-xs text-earth-600">{r.email} · {new Date(r.createdAt).toLocaleDateString("es-PA")}{r.package ? ` · ${r.package}` : ""}</p>
+                <p className="text-xs text-earth-600">{r.email} · {new Date(r.createdAt).toLocaleDateString("es-PA")}{r.package ? ` · ${r.package}` : ""}{r.destination ? ` · 📍 ${r.destination}` : ""}</p>
               </div>
               <span className="flex" aria-label={`${r.rating} de 5`}>
                 {Array.from({ length: 5 }, (_, i) => <Star key={i} className={`size-4 ${i < r.rating ? "fill-gold-400 text-gold-400" : "text-earth-300"}`} />)}
