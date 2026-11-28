@@ -73,6 +73,13 @@ EOF
   sudo chmod 600 .env
 fi
 
+echo "==> Copia de seguridad diaria (03:30 hora de Panamá = 08:30 UTC), 14 días de historial"
+sudo tee /etc/cron.d/xplora-backup >/dev/null <<EOF
+# Copia diaria de XPLORA DARIÉN: base de datos + archivos subidos. Ver infrastructure/server/backup.sh
+30 8 * * * root $APP_DIR/infrastructure/server/backup.sh >> /var/log/xplora-backup.log 2>&1
+EOF
+sudo chmod 644 /etc/cron.d/xplora-backup
+
 echo "==> Construyendo y arrancando (la primera vez tarda 15-30 min)"
 sudo docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --build
 
