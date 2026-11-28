@@ -8,7 +8,7 @@ import { Empty, ErrorText, PageHeader } from "./ui";
 
 interface Review {
   id: string; name: string; email: string | null; country: string | null; rating: number; body: string;
-  verified: boolean; status: "draft" | "published" | "archived"; createdAt: string; booking: string | null; package: string | null; destination: string | null;
+  verified: boolean; status: "draft" | "published" | "archived"; createdAt: string; booking: string | null; package: string | null; destination: string | null; photos: string[];
 }
 const TABS = [["draft", "Por revisar"], ["published", "Publicadas"], ["archived", "Rechazadas"]] as const;
 
@@ -46,6 +46,19 @@ export function ReviewsAdmin() {
             </div>
             {r.verified && <p className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-forest-800"><BadgeCheck className="size-4" /> Viaje verificado · {r.booking}</p>}
             <p className="mt-3 whitespace-pre-line text-sm text-ink-800">{r.body}</p>
+            {r.photos?.length > 0 && (
+              <ul className="mt-3 flex gap-2" aria-label="Fotos adjuntas">
+                {r.photos.map((src, i) => (
+                  <li key={src}>
+                    {/* Miniatura directa: la foto aún no es pública en la web; revisarla antes de publicar. */}
+                    <a href={src} target="_blank" rel="noopener noreferrer" className="block size-24 overflow-hidden rounded-xl ring-1 ring-forest-900/10 hover:ring-forest-700">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- miniatura de moderación */}
+                      <img src={src} alt={`Foto ${i + 1} de ${r.name}`} loading="lazy" className="size-full object-cover" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="mt-4 flex gap-2">
               {r.status !== "published" && <button onClick={() => moderate.mutate({ id: r.id, status: "published" })} className="rounded-full bg-forest-800 px-4 py-2 text-xs font-bold text-white">Publicar</button>}
               {r.status !== "archived" && <button onClick={() => moderate.mutate({ id: r.id, status: "archived" })} className="rounded-full px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-50">{r.status === "published" ? "Retirar" : "Rechazar"}</button>}

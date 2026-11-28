@@ -9,7 +9,7 @@ use axum::{
     routing::{get, post, put},
 };
 use serde_json::{Value, json};
-use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder};
+use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder, key_extractor::SmartIpKeyExtractor};
 use tower_http::{
     compression::CompressionLayer,
     cors::{AllowOrigin, CorsLayer},
@@ -50,7 +50,7 @@ use crate::{auth, bookings, destinations, errors::AppResult, gallery, guides, hi
         operations::list_staff, operations::create_staff, operations::update_staff, operations::list_inventory, operations::create_item,
         operations::update_item, operations::add_movement, operations::finance, operations::add_expense, operations::delete_expense,
         packages::set_availability_range, packages::update_departure, site::public, site::admin_get, site::admin_update,
-        reviews::submit, reviews::public_list, reviews::admin_list, reviews::moderate,
+        reviews::submit, reviews::submit_form, reviews::public_list, reviews::destination_ratings, reviews::admin_list, reviews::moderate,
         media::list, media::get, media::update, media::delete, media::upload, media::collections, media::upsert_collection, media::stats,
         higgsfield::status, higgsfield::update_settings, higgsfield::models, higgsfield::templates, higgsfield::upsert_template,
         higgsfield::presets, higgsfield::create, higgsfield::list, higgsfield::get, higgsfield::cancel, higgsfield::review,
@@ -110,7 +110,8 @@ pub fn router(state: AppState) -> Router {
         .route("/gallery/destinations", get(gallery::destinations))
         .route("/seasons", get(packages::seasons))
         .route("/site", get(site::public))
-        .route("/testimonials", get(reviews::public_list));
+        .route("/testimonials", get(reviews::public_list))
+        .route("/reviews/destinations", get(reviews::destination_ratings));
 
     // Endpoints sensibles a abuso: límite estricto por IP.
     let mut sensitive = Router::new()
@@ -118,9 +119,26 @@ pub fn router(state: AppState) -> Router {
         .route("/bookings", post(bookings::create))
         .route("/gallery/media/{id}/events", post(gallery::event))
         .route("/reviews", post(reviews::submit));
+    // Opiniones con fotos: mismo límite por IP, pero con cuerpo de hasta ~12 MB.
+    let mut review_uploads = Router::new()
+        .route("/reviews/form", post(reviews::submit_form))
+        .layer(DefaultBodyLimit::max(reviews::MAX_FORM_BYTES))
+        .layer(RequestBodyLimitLayer::new(reviews::MAX_FORM_BYTES));
     if state.config.rate_limit_enabled {
-        let conf = GovernorConfigBuilder::default().per_second(6).burst_size(5).finish().expect("configuración de rate limit");
-        sensitive = sensitive.layer(GovernorLayer::new(Arc::new(conf)));
+        // SmartIpKeyExtractor: detrás del proxy (Caddy) usa X-Forwarded-For / X-Real-IP; si no, la IP de la conexión.
+        // Con la IP de la conexión, todas las visitas compartirían el límite del proxy.
+        let conf = || {
+            Arc::new(
+                GovernorConfigBuilder::default()
+                    .key_extractor(SmartIpKeyExtractor)
+                    .per_second(6)
+                    .burst_size(5)
+                    .finish()
+                    .expect("configuración de rate limit"),
+            )
+        };
+        sensitive = sensitive.layer(GovernorLayer::new(conf()));
+        review_uploads = review_uploads.layer(GovernorLayer::new(conf()));
     }
 
     let admin = Router::new()
@@ -192,6 +210,7 @@ pub fn router(state: AppState) -> Router {
             public
                 .merge(sensitive)
                 .layer(RequestBodyLimitLayer::new(256 * 1024))
+                .merge(review_uploads)
                 .nest("/admin", admin.merge(uploads)),
         )
         // Archivos propios (subidas, generados, pósters) con soporte de Range para streaming de video.

@@ -10,7 +10,7 @@
  */
 import { useRef } from "react";
 import Link from "next/link";
-import { ArrowUpRight, MapPin } from "lucide-react";
+import { ArrowUpRight, MapPin, Star } from "lucide-react";
 import {
   motion,
   useMotionTemplate,
@@ -25,6 +25,7 @@ import { activityLabels, categoryLabels } from "@/i18n/dictionary";
 import { coverOf, sized } from "@/lib/media";
 import { activityIcons } from "@/features/map/icons";
 import { useLocale } from "@/i18n/locale";
+import { useDestinationRatings, type DestinationRatings } from "@/features/site/reviews-media";
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
@@ -35,6 +36,7 @@ export function FeaturedDestinations3D({ slugs }: { slugs: string[] }) {
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "start 0.35"] });
   const tableTilt = useTransform(scrollYProgress, [0, 1], [18, 0]);
   const tableY = useTransform(scrollYProgress, [0, 1], [60, 0]);
+  const ratings = useDestinationRatings().data;
 
   return (
     <div className="[perspective:1600px]">
@@ -53,7 +55,7 @@ export function FeaturedDestinations3D({ slugs }: { slugs: string[] }) {
             transition={{ duration: 1.1, ease, delay: reduce ? 0 : (i % 3) * 0.12 + Math.floor(i / 3) * 0.08 }}
             style={{ transformOrigin: "50% 100%" }}
           >
-            <Card d={d} still={!!reduce} />
+            <Card d={d} still={!!reduce} rating={ratings?.[d.slug]} />
           </motion.li>
         ))}
       </motion.ul>
@@ -61,7 +63,7 @@ export function FeaturedDestinations3D({ slugs }: { slugs: string[] }) {
   );
 }
 
-function Card({ d, still }: { d: Destination; still: boolean }) {
+function Card({ d, still, rating }: { d: Destination; still: boolean; rating?: DestinationRatings[string] }) {
   const l = useLocale();
   const px = useMotionValue(0.5);
   const py = useMotionValue(0.5);
@@ -84,7 +86,7 @@ function Card({ d, still }: { d: Destination; still: boolean }) {
     <Link
       href={`/mapa?lugar=${d.slug}`}
       className="group block rounded-3xl focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-gold-400"
-      aria-label={`${d.name}: ${l === "en" ? "view on the map" : "ver en el mapa"}`}
+      aria-label={`${d.name}${rating ? `, ${rating.average} ${l === "en" ? "of 5 stars" : "de 5 estrellas"} (${rating.count})` : ""}: ${l === "en" ? "view on the map" : "ver en el mapa"}`}
       onPointerMove={(e) => {
         if (still || e.pointerType !== "mouse") return;
         const r = e.currentTarget.getBoundingClientRect();
@@ -130,6 +132,12 @@ function Card({ d, still }: { d: Destination; still: boolean }) {
         {/* Capa frontal: texto, lo más cerca del visitante */}
         <div className="absolute inset-x-0 bottom-0 p-5 text-white [transform:translateZ(70px)]">
           <h3 className="font-display text-3xl leading-tight drop-shadow-[0_6px_18px_rgba(0,0,0,0.5)]">{d.name}</h3>
+          {rating && (
+            <p className="mt-1 flex items-center gap-1 text-sm font-semibold drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
+              <Star className="size-4 fill-gold-400 text-gold-400" aria-hidden /> {rating.average}
+              <span className="font-normal text-white/75">({rating.count})</span>
+            </p>
+          )}
           <p className="mt-1 text-sm text-white/85">{d.summary[l]}</p>
           <ul className="mt-3 flex flex-wrap gap-1.5">
             {d.activities.slice(0, 3).map((a, k) => {

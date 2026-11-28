@@ -1,16 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, BadgeCheck, CheckCircle2, Loader2, MapPin, Star } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Camera, CheckCircle2, Loader2, MapPin, Star, X } from "lucide-react";
 import { ApiError, apiGet } from "@/services/api";
 import { apiPost, usePackages } from "@/features/packages/api";
 import { Prose, useSite, type SiteSettings } from "./site";
 import { useT } from "@/i18n/locale";
+import { isOptimizable } from "@/features/gallery/api";
+import { MAX_REVIEW_PHOTOS, compressPhoto, postReviewWithPhotos } from "./reviews-media";
 
 const TITLES: Record<string, [string, string]> = {
   "page.about": ["Quiénes somos", "About us"],
@@ -42,6 +45,7 @@ export interface Testimonial {
   id: string; name: string; country: string | null; rating: number; body: string; verified: boolean; date: string;
   package: { slug: string; name: string } | null;
   destination: { slug: string; name: string } | null;
+  photos: string[];
 }
 export function useTestimonials(pkg?: string, limit = 12, destination?: string) {
   return useQuery({
@@ -70,6 +74,17 @@ export function TestimonialCard({ t, showPlace = true }: { t: Testimonial; showP
     <figure className="flex h-full flex-col rounded-3xl bg-white p-6 ring-1 ring-forest-900/5">
       <Stars n={t.rating} />
       <blockquote className="mt-4 flex-1 text-ink-800">“{t.body}”</blockquote>
+      {t.photos?.length > 0 && (
+        <ul className="mt-4 flex gap-2" aria-label={tr("Fotos del visitante", "Visitor photos")}>
+          {t.photos.map((src, i) => (
+            <li key={src}>
+              <a href={src} target="_blank" rel="noopener noreferrer" className="relative block size-20 overflow-hidden rounded-xl bg-sand-100 ring-1 ring-forest-900/10 hover:ring-forest-700">
+                <Image src={src} alt={tr(`Foto ${i + 1} de ${t.name}`, `Photo ${i + 1} by ${t.name}`)} fill sizes="80px" quality={70} unoptimized={!isOptimizable(src)} className="object-cover" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
       <figcaption className="mt-5 text-sm">
         <span className="font-semibold text-forest-900">{t.name}</span>
         {t.country && <span className="text-earth-600"> · {t.country}</span>}
@@ -150,7 +165,40 @@ export function ReviewForm({ destination, placeName }: { destination?: string; p
   const pkgs = usePackages();
   const [done, setDone] = useState<{ verified: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<{ blob: Blob; url: string }[]>([]);
+  const [processing, setProcessing] = useState(false);
   const { locale, t } = useT();
+  // Libera las vistas previas (blob:) al quitar una foto o al desmontar el formulario.
+  const previews = useRef<string[]>([]);
+  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
+  const addPhotos = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setErr(null);
+    const room = MAX_REVIEW_PHOTOS - photos.length;
+    if (files.length > room) setErr(t(`Puedes adjuntar hasta ${MAX_REVIEW_PHOTOS} fotos.`, `You can attach up to ${MAX_REVIEW_PHOTOS} photos.`));
+    setProcessing(true);
+    try {
+      const next: { blob: Blob; url: string }[] = [];
+      for (const f of Array.from(files).slice(0, room)) {
+        if (!f.type.startsWith("image/")) continue;
+        const blob = await compressPhoto(f);
+        const url = URL.createObjectURL(blob);
+        previews.current.push(url);
+        next.push({ blob, url });
+      }
+      setPhotos((p) => [...p, ...next]);
+    } catch {
+      setErr(t("No pudimos leer una de las fotos. Prueba con otra en JPG o PNG.", "We couldn't read one of the photos. Try another JPG or PNG."));
+    } finally {
+      setProcessing(false);
+    }
+  };
+  const removePhoto = (i: number) =>
+    setPhotos((p) => {
+      URL.revokeObjectURL(p[i].url);
+      previews.current = previews.current.filter((u) => u !== p[i].url);
+      return p.filter((_, k) => k !== i);
+    });
   const { register, handleSubmit, setValue, control, formState } = useForm<ReviewFormValues, unknown, ReviewParsed>({
     resolver: zodResolver(makeReviewSchema(t)),
     defaultValues: { rating: 0, country: "PA", booking_code: "", package: "" },
@@ -159,10 +207,13 @@ export function ReviewForm({ destination, placeName }: { destination?: string; p
   const onSubmit = handleSubmit(async (v) => {
     setErr(null);
     try {
-      const r = await apiPost<{ verified: boolean }>("/reviews", {
+      const review = {
         ...v, locale, country: v.country || undefined, booking_code: v.booking_code || undefined,
         package: destination ? undefined : v.package || undefined, destination,
-      });
+      };
+      const r = photos.length
+        ? await postReviewWithPhotos<{ verified: boolean }>(review, photos.map((p) => p.blob))
+        : await apiPost<{ verified: boolean }>("/reviews", review);
       setDone(r);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : t("No se pudo enviar", "Could not send"));
@@ -214,12 +265,36 @@ export function ReviewForm({ destination, placeName }: { destination?: string; p
           </div>
           <div><label className={lbl} htmlFor={`${id}-b`}>{t("Tu experiencia", "Your experience")}</label><textarea id={`${id}-b`} rows={5} className={field} {...register("body")} />{e(formState.errors.body?.message)}</div>
           <div>
+            <span className={lbl}>{t(`Fotos (opcional, hasta ${MAX_REVIEW_PHOTOS})`, `Photos (optional, up to ${MAX_REVIEW_PHOTOS})`)}</span>
+            <div className="flex flex-wrap gap-2">
+              {photos.map((p, i) => (
+                <div key={p.url} className="relative size-20 overflow-hidden rounded-xl ring-1 ring-forest-900/10">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- vista previa local (blob:) */}
+                  <img src={p.url} alt={t(`Foto ${i + 1}`, `Photo ${i + 1}`)} className="size-full object-cover" />
+                  <button type="button" onClick={() => removePhoto(i)} aria-label={t(`Quitar foto ${i + 1}`, `Remove photo ${i + 1}`)}
+                    className="absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80">
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+              {photos.length < MAX_REVIEW_PHOTOS && (
+                <label htmlFor={`${id}-f`} className="grid size-20 cursor-pointer place-items-center rounded-xl border-2 border-dashed border-forest-900/20 text-forest-800 hover:border-forest-700 hover:bg-sand-50 focus-within:border-forest-700">
+                  {processing ? <Loader2 className="size-5 animate-spin" /> : <Camera className="size-5" />}
+                  <span className="sr-only">{t("Añadir fotos", "Add photos")}</span>
+                  <input id={`${id}-f`} type="file" accept="image/*" multiple className="sr-only" disabled={processing}
+                    onChange={(ev) => { void addPhotos(ev.target.files); ev.target.value = ""; }} />
+                </label>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-earth-600">{t("Se publican junto con tu opinión. Quitamos la ubicación GPS de las fotos.", "They're published with your review. We remove GPS location from photos.")}</p>
+          </div>
+          <div>
             <label className={lbl} htmlFor={`${id}-k`}>{t("Código de reserva (opcional)", "Booking code (optional)")}</label>
             <input id={`${id}-k`} className={field} placeholder="XD-2026-000001" {...register("booking_code")} />
             <p className="mt-1 text-xs text-earth-600">{t("Con tu código y el mismo correo de la reserva, tu opinión aparece como “viaje verificado”.", "With your code and the same email used for the booking, your review shows as a “verified trip”.")}</p>
           </div>
           {err && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">{err}</p>}
-          <button disabled={formState.isSubmitting} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gold-400 px-6 py-3 text-sm font-extrabold uppercase tracking-wider text-forest-950 hover:bg-gold-300 disabled:opacity-60">
+          <button disabled={formState.isSubmitting || processing} className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gold-400 px-6 py-3 text-sm font-extrabold uppercase tracking-wider text-forest-950 hover:bg-gold-300 disabled:opacity-60">
             {formState.isSubmitting && <Loader2 className="size-4 animate-spin" />} {t("Enviar opinión", "Submit review")}
           </button>
         </form>

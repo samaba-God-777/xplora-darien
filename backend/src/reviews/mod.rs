@@ -2,7 +2,8 @@
 //! Es "viaje verificado" cuando el código de reserva y el correo coinciden con una reserva ya realizada.
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    body::Bytes,
+    extract::{Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
 use serde::Deserialize;
@@ -14,9 +15,17 @@ use validator::Validate;
 use crate::{
     audit,
     auth::AuthUser,
+    config::Config,
     errors::{AppError, AppResult},
     state::AppState,
+    storage,
 };
+
+/// Fotos por opinión y tamaño máximo de cada una (el navegador las reduce antes de enviarlas).
+pub const MAX_PHOTOS: usize = 3;
+pub const MAX_PHOTO_BYTES: usize = 4 * 1024 * 1024;
+/// Límite del cuerpo del formulario con fotos.
+pub const MAX_FORM_BYTES: usize = MAX_PHOTOS * MAX_PHOTO_BYTES + 64 * 1024;
 
 #[derive(Deserialize, Validate, ToSchema)]
 pub struct ReviewInput {
@@ -46,6 +55,72 @@ fn es() -> String {
 /// Envía una opinión (queda pendiente de moderación).
 #[utoipa::path(post, path = "/api/v1/reviews", tag = "reviews", request_body = ReviewInput, responses((status = 201, body = Object), (status = 409, body = crate::errors::ErrorBody)))]
 pub async fn submit(State(state): State<AppState>, headers: HeaderMap, Json(b): Json<ReviewInput>) -> AppResult<(StatusCode, Json<Value>)> {
+    create(&state, &headers, b, Vec::new()).await
+}
+
+/// Extensión según la firma del archivo (no se confía en el tipo declarado). Solo fotos.
+fn photo_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// Envía una opinión con fotos (multipart): campo `review` con el JSON de la opinión y hasta 3 campos `photo`
+/// (JPG, PNG o WebP de hasta 4 MB). Las fotos se publican junto con la opinión cuando el equipo la aprueba.
+#[utoipa::path(post, path = "/api/v1/reviews/form", tag = "reviews", responses((status = 201, body = Object), (status = 422, body = crate::errors::ErrorBody)))]
+pub async fn submit_form(State(state): State<AppState>, headers: HeaderMap, mut multipart: Multipart) -> AppResult<(StatusCode, Json<Value>)> {
+    let mut input: Option<ReviewInput> = None;
+    let mut photos: Vec<(Bytes, &'static str)> = Vec::new();
+    while let Some(field) = multipart.next_field().await.map_err(|e| AppError::BadRequest(e.to_string()))? {
+        match field.name() {
+            Some("review") => {
+                let text = field.text().await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+                input = Some(serde_json::from_str(&text).map_err(|e| AppError::BadRequest(format!("opinión no válida: {e}")))?);
+            }
+            Some("photo") => {
+                if photos.len() >= MAX_PHOTOS {
+                    return Err(AppError::Unprocessable(format!("puedes adjuntar hasta {MAX_PHOTOS} fotos")));
+                }
+                let bytes = field.bytes().await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+                if bytes.len() > MAX_PHOTO_BYTES {
+                    return Err(AppError::Unprocessable("cada foto debe pesar menos de 4 MB".into()));
+                }
+                let ext = photo_ext(&bytes).ok_or_else(|| AppError::Unprocessable("solo se admiten fotos JPG, PNG o WebP".into()))?;
+                photos.push((bytes, ext));
+            }
+            _ => {}
+        }
+    }
+    let b = input.ok_or_else(|| AppError::BadRequest("falta el campo `review`".into()))?;
+    b.validate()?;
+
+    let mut paths = Vec::with_capacity(photos.len());
+    for (bytes, ext) in &photos {
+        let rel = format!("uploads/reviews/{}.{ext}", Uuid::new_v4());
+        let dest = state.config.storage_dir.join(&rel);
+        if let Some(dir) = dest.parent() {
+            tokio::fs::create_dir_all(dir).await.map_err(|e| AppError::Internal(e.into()))?;
+        }
+        tokio::fs::write(&dest, bytes).await.map_err(|e| AppError::Internal(e.into()))?;
+        paths.push(rel);
+    }
+    let res = create(&state, &headers, b, paths.clone()).await;
+    if res.is_err() {
+        // La opinión no se guardó: no dejar fotos huérfanas.
+        for rel in &paths {
+            let _ = tokio::fs::remove_file(state.config.storage_dir.join(rel)).await;
+        }
+    }
+    res
+}
+
+async fn create(state: &AppState, headers: &HeaderMap, b: ReviewInput, photos: Vec<String>) -> AppResult<(StatusCode, Json<Value>)> {
     b.validate()?;
     let code = b.booking_code.as_deref().map(str::trim).filter(|c| !c.is_empty());
     // Verificación: código + correo del cliente, y que el viaje ya haya ocurrido.
@@ -77,14 +152,15 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, Json(b): 
         None => None,
     };
     let res = sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO reviews (author_name, email, rating, body, country, booking_id, package_id, destination_id, verified, is_testimonial, status, locale)
+        "INSERT INTO reviews (author_name, email, rating, body, country, booking_id, package_id, destination_id, verified, is_testimonial, status, locale, photos)
          VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, (SELECT id FROM tour_packages WHERE slug = $8 AND status = 'published')),
-                 $11, $9, true, 'draft', $10) RETURNING id",
+                 $11, $9, true, 'draft', $10, $12) RETURNING id",
     )
     .bind(b.name.trim()).bind(b.email.trim()).bind(b.rating).bind(b.body.trim()).bind(&b.country)
     .bind(booking.map(|x| x.0)).bind(booking.map(|x| x.1)).bind(&b.package).bind(booking.is_some())
     .bind(if b.locale == "en" { "en" } else { "es" })
     .bind(destination_id)
+    .bind(&photos)
     .fetch_one(&state.db)
     .await;
     let id = match res {
@@ -93,7 +169,7 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, Json(b): 
         }
         r => r?,
     };
-    audit::log(&state.db, None, "create", "review", Some(id.to_string()), Some(json!({"verified": booking.is_some()})), &headers).await;
+    audit::log(&state.db, None, "create", "review", Some(id.to_string()), Some(json!({"verified": booking.is_some(), "photos": photos.len()})), headers).await;
     Ok((StatusCode::CREATED, Json(json!({ "id": id, "verified": booking.is_some(), "status": "pending_moderation" }))))
 }
 
@@ -120,7 +196,7 @@ pub async fn public_list(State(state): State<AppState>, Query(q): Query<Testimon
            'count', (SELECT count(*) FROM r),
            'average', (SELECT round(avg(rating)::numeric, 1)::text FROM r),
            'items', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', x.id, 'name', x.author_name, 'country', x.country,
-                'rating', x.rating, 'body', x.body, 'verified', x.verified, 'date', x.created_at::date,
+                'rating', x.rating, 'body', x.body, 'verified', x.verified, 'date', x.created_at::date, 'photos', to_jsonb(x.photos),
                 'package', (SELECT jsonb_build_object('slug', p.slug, 'name', p.name) FROM tour_packages p WHERE p.id = x.package_id),
                 'destination', (SELECT jsonb_build_object('slug', d.slug, 'name', d.name) FROM destinations d WHERE d.id = x.destination_id))
               ORDER BY x.verified DESC, x.created_at DESC)
@@ -129,6 +205,35 @@ pub async fn public_list(State(state): State<AppState>, Query(q): Query<Testimon
     .bind(&q.package)
     .bind(q.limit.clamp(1, 50))
     .bind(&q.destination)
+    .fetch_one(&state.db)
+    .await?;
+    let mut v = v;
+    if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
+        items.iter_mut().for_each(|it| photo_urls(&state.config, it));
+    }
+    Ok(Json(v))
+}
+
+/// Convierte las rutas de `photos` en URLs públicas.
+fn photo_urls(config: &Config, item: &mut Value) {
+    if let Some(list) = item.get_mut("photos").and_then(Value::as_array_mut) {
+        for p in list.iter_mut() {
+            if let Some(path) = p.as_str() {
+                *p = Value::String(storage::public_url(config, path));
+            }
+        }
+    }
+}
+
+/// Promedio de estrellas y número de opiniones publicadas de cada destino, por slug.
+#[utoipa::path(get, path = "/api/v1/reviews/destinations", tag = "reviews", responses((status = 200, body = Object)))]
+pub async fn destination_ratings(State(state): State<AppState>) -> AppResult<Json<Value>> {
+    let v: Value = sqlx::query_scalar(
+        "SELECT COALESCE(jsonb_object_agg(d.slug, jsonb_build_object('average', round(r.avg_rating, 1)::text, 'count', r.n)), '{}'::jsonb)
+         FROM (SELECT destination_id, avg(rating) AS avg_rating, count(*) AS n FROM reviews
+               WHERE status = 'published' AND destination_id IS NOT NULL GROUP BY destination_id) r
+         JOIN destinations d ON d.id = r.destination_id",
+    )
     .fetch_one(&state.db)
     .await?;
     Ok(Json(v))
@@ -146,7 +251,7 @@ pub async fn admin_list(State(state): State<AppState>, user: AuthUser, Query(q):
     user.require("reviews.moderate")?;
     let rows: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id', r.id, 'name', r.author_name, 'email', r.email, 'country', r.country, 'rating', r.rating,
-            'body', r.body, 'verified', r.verified, 'status', r.status, 'createdAt', r.created_at,
+            'body', r.body, 'verified', r.verified, 'status', r.status, 'createdAt', r.created_at, 'photos', to_jsonb(r.photos),
             'booking', (SELECT code FROM bookings b WHERE b.id = r.booking_id),
             'package', (SELECT name FROM tour_packages p WHERE p.id = r.package_id),
             'destination', (SELECT name FROM destinations d WHERE d.id = r.destination_id))
@@ -155,6 +260,8 @@ pub async fn admin_list(State(state): State<AppState>, user: AuthUser, Query(q):
     .bind(q.status)
     .fetch_all(&state.db)
     .await?;
+    let mut rows = rows;
+    rows.iter_mut().for_each(|r| photo_urls(&state.config, r));
     Ok(Json(Value::Array(rows)))
 }
 
