@@ -1,15 +1,7 @@
 # Blueprint de Render para XPLORA DARIÉN
-# Crea automáticamente:
-#   1. Base de datos PostgreSQL (xplora_darien)
-#   2. Servicio Web Rust (Axum) conectado a la base de datos
+# Crea el servicio web Rust (Axum). La base de datos PostgreSQL vive en Neon (gratis, no caduca):
+# al crear el blueprint, Render pide pegar DATABASE_URL (la cadena de conexión de Neon).
 version: "1"
-
-databases:
-  - name: xplora-darien-db
-    databaseName: xplora_darien
-    user: xplora
-    plan: free
-    region: oregon
 
 services:
   - type: web
@@ -22,15 +14,15 @@ services:
     healthCheckPath: /api/v1/health
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: xplora-darien-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: CORS_ORIGINS
         value: https://xplora-darien.vercel.app,http://localhost:3000
       - key: SITE_URL
         value: https://xplora-darien.vercel.app
+      - key: PUBLIC_FILES_URL
+        value: https://xplora-darien-api.onrender.com/files
       - key: RATE_LIMIT_ENABLED
         value: "true"
       - key: LOG_FORMAT
