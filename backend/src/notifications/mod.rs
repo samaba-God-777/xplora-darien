@@ -120,16 +120,47 @@ fn render(template: &str, p: &Value, en: bool, c: &Contact, site: &str) -> Optio
         "booking_status" => {
             let st = s(p, "status");
             let (es_title, en_title, es_msg, en_msg) = match st {
-                "confirmed" => ("confirmada", "confirmed", "Verificamos la disponibilidad y tu viaje está confirmado. Te contactaremos con los detalles de pago y punto de encuentro.", "We verified availability and your trip is confirmed. We will contact you with payment details and the meeting point."),
+                "confirmed" => ("confirmada", "confirmed", "Verificamos la disponibilidad y tu viaje está confirmado. Ya puedes pagar por Yappy o transferencia en la página de pagos (enlace abajo); te contactaremos con el punto de encuentro.", "We verified availability and your trip is confirmed. You can now pay by Yappy or bank transfer on the payments page (link below); we will contact you with the meeting point."),
                 "cancelled" => ("cancelada", "cancelled", "Tu reserva fue cancelada. Si no lo solicitaste o quieres otra fecha, escríbenos.", "Your booking was cancelled. If you did not request it or want another date, write to us."),
                 _ => return None,
             };
-            Some(if en {
-                (format!("Your booking {code} is {en_title} · XPLORA DARIÉN"), format!("Hello {},\n\n{en_msg}\n\n{details}\n\n{contact}\n\nXPLORA DARIÉN · {site}", s(p, "name")))
+            let pay = if st == "confirmed" {
+                format!("\n\n{}: {site}/pagar?codigo={code}", if en { "Pay here" } else { "Paga aquí" })
             } else {
-                (format!("Tu reserva {code} está {es_title} · XPLORA DARIÉN"), format!("Hola {},\n\n{es_msg}\n\n{details}\n\n{contact}\n\nXPLORA DARIÉN · {site}", s(p, "name")))
+                String::new()
+            };
+            Some(if en {
+                (format!("Your booking {code} is {en_title} · XPLORA DARIÉN"), format!("Hello {},\n\n{en_msg}{pay}\n\n{details}\n\n{contact}\n\nXPLORA DARIÉN · {site}", s(p, "name")))
+            } else {
+                (format!("Tu reserva {code} está {es_title} · XPLORA DARIÉN"), format!("Hola {},\n\n{es_msg}{pay}\n\n{details}\n\n{contact}\n\nXPLORA DARIÉN · {site}", s(p, "name")))
             })
         }
+        "payment_proof_new" => Some((
+            format!("Comprobante de pago {code}: {} {}", s(p, "currency"), s(p, "amount")),
+            format!("Un cliente envió un comprobante de pago.\n\nReserva: {code}\nCliente: {}\nPaquete: {}\nFecha: {}\nMonto: {} {}\nMétodo: {}\nReferencia: {}\n\nRevisar y aprobar: {site}/admin/pagos",
+                s(p, "name"), s(p, "package"), s(p, "date"), s(p, "currency"), s(p, "amount"), s(p, "method"), s(p, "reference")),
+        )),
+        "payment_approved" => {
+            let paid = p.get("fully_paid").and_then(Value::as_bool).unwrap_or(false);
+            Some(if en {
+                let extra = if paid { "Your booking is now fully paid." } else { "You can see the pending balance at" };
+                (format!("Payment received for {code} · XPLORA DARIÉN"),
+                 format!("Hello {},\n\nWe verified your payment of {} {} for booking {code}. Thank you!\n\n{extra}{}\n\n{contact}\n\nXPLORA DARIÉN · {site}",
+                    s(p, "name"), s(p, "currency"), s(p, "amount"), if paid { String::new() } else { format!(" {site}/pagar?codigo={code}") }))
+            } else {
+                let extra = if paid { "Tu reserva quedó pagada por completo." } else { "Puedes ver el saldo pendiente en" };
+                (format!("Recibimos tu pago de {code} · XPLORA DARIÉN"),
+                 format!("Hola {},\n\nVerificamos tu pago de {} {} para la reserva {code}. ¡Gracias!\n\n{extra}{}\n\n{contact}\n\nXPLORA DARIÉN · {site}",
+                    s(p, "name"), s(p, "currency"), s(p, "amount"), if paid { String::new() } else { format!(" {site}/pagar?codigo={code}") }))
+            })
+        }
+        "payment_rejected" => Some(if en {
+            (format!("We couldn't verify your payment for {code} · XPLORA DARIÉN"),
+             format!("Hello {},\n\nWe couldn't verify the payment receipt you sent for booking {code}.\n\nReason: {}\n\nYou can send a new receipt at {site}/pagar?codigo={code} or write to us.\n\n{contact}\n\nXPLORA DARIÉN · {site}", s(p, "name"), s(p, "note")))
+        } else {
+            (format!("No pudimos verificar tu pago de {code} · XPLORA DARIÉN"),
+             format!("Hola {},\n\nNo pudimos verificar el comprobante que enviaste para la reserva {code}.\n\nMotivo: {}\n\nPuedes enviar uno nuevo en {site}/pagar?codigo={code} o escribirnos.\n\n{contact}\n\nXPLORA DARIÉN · {site}", s(p, "name"), s(p, "note")))
+        }),
         _ => None,
     }
 }

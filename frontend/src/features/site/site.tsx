@@ -11,7 +11,8 @@ import { useT } from "@/i18n/locale";
 
 export type SiteSettings = Partial<Record<
   "contact.whatsapp" | "contact.email" | "contact.phone" | "contact.address" | "contact.name" | "page.about" | "page.cancellation" | "page.privacy" | "page.terms"
-  | "page.about.en" | "page.cancellation.en" | "page.privacy.en" | "page.terms.en",
+  | "page.about.en" | "page.cancellation.en" | "page.privacy.en" | "page.terms.en"
+  | "payment.yappy" | "payment.bank" | "payment.notes" | "payment.notes.en",
   string
 >>;
 
@@ -73,7 +74,7 @@ function SiteFooter({ site }: { site?: SiteSettings }) {
         <nav aria-label={t("Explorar", "Explore")}>
           <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-gold-300">{t("Explorar", "Explore")}</p>
           <ul className="space-y-2">
-            {[["/paquetes", t("Paquetes", "Tours")], ["/galeria", t("Galería", "Gallery")], ["/mapa", t("Mapa de Darién", "Map of Darién")], ["/opiniones", t("Opiniones", "Reviews")], ["/reservar", t("Solicitar reserva", "Request a booking")]].map(([h, l]) => (
+            {[["/paquetes", t("Paquetes", "Tours")], ["/galeria", t("Galería", "Gallery")], ["/mapa", t("Mapa de Darién", "Map of Darién")], ["/opiniones", t("Opiniones", "Reviews")], ["/reservar", t("Solicitar reserva", "Request a booking")], ["/pagar", t("Pagar mi reserva", "Pay my booking")]].map(([h, l]) => (
               <li key={h}><Link className={link} href={h}>{l}</Link></li>
             ))}
           </ul>

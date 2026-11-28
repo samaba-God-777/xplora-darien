@@ -14,6 +14,7 @@ pub mod media;
 pub mod notifications;
 pub mod operations;
 pub mod packages;
+pub mod payments;
 pub mod reviews;
 pub mod site;
 pub mod state;

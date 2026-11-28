@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Mail, MessageCircle } from "lucide-react";
+import { CheckCircle2, Mail, MessageCircle, Wallet } from "lucide-react";
 import { useSession } from "./session";
 import { ErrorText, PageHeader, btnPrimary, field, label } from "./ui";
 
@@ -60,6 +60,30 @@ export function SiteSettings() {
               <label className={label} htmlFor={k}>{l}</label>
               <input id={k} className={field} value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} inputMode={k === "contact.whatsapp" ? "numeric" : undefined} />
               {hint && <p className="mt-1 text-xs text-earth-600">{hint}</p>}
+            </div>
+          ))}
+        </section>
+        <section className="grid gap-4 rounded-3xl bg-white p-5 ring-1 ring-forest-900/5 md:grid-cols-2">
+          <h2 className="flex items-center gap-2 font-display text-2xl text-forest-900 md:col-span-2"><Wallet className="size-5" /> Pagos (Yappy y transferencia)</h2>
+          <p className="text-xs text-earth-600 md:col-span-2">
+            Se muestran al cliente en <code>/pagar</code> cuando su reserva está <strong>confirmada</strong>. El cliente paga y sube su comprobante;
+            tú lo apruebas en <strong>Pagos</strong> y el cobro se registra solo. Si dejas un método vacío, no se ofrece.
+          </p>
+          <div>
+            <label className={label} htmlFor="payment.yappy">Yappy</label>
+            <input id="payment.yappy" className={field} placeholder="6363-8236 · XPLORA DARIÉN" value={f["payment.yappy"] ?? ""} onChange={(e) => setF({ ...f, "payment.yappy": e.target.value })} />
+            <p className="mt-1 text-xs text-earth-600">Número de Yappy o nombre en el directorio de Yappy.</p>
+          </div>
+          <div>
+            <label className={label} htmlFor="payment.bank">Transferencia bancaria</label>
+            <textarea id="payment.bank" rows={4} className={field} placeholder={"Banco General · Cuenta de ahorros\n04-00-00-000000-0\nA nombre de: …"} value={f["payment.bank"] ?? ""} onChange={(e) => setF({ ...f, "payment.bank": e.target.value })} />
+            <p className="mt-1 text-xs text-earth-600">Banco, tipo y número de cuenta y titular, una línea por dato.</p>
+          </div>
+          {[["payment.notes", "Instrucciones de pago · español"], ["payment.notes.en", "Instrucciones de pago · inglés"]].map(([key, lab]) => (
+            <div key={key}>
+              <label className={label} htmlFor={key}>{lab}</label>
+              <textarea id={key} rows={4} className={field} value={f[key] ?? ""} onChange={(e) => setF({ ...f, [key]: e.target.value })}
+                placeholder={key.endsWith(".en") ? "E.g. A 50% deposit confirms your spot; the balance is due 7 days before the trip." : "Ej.: Un anticipo del 50 % asegura tu cupo; el saldo se paga 7 días antes del viaje. Escribe tu código de reserva en la descripción."} />
             </div>
           ))}
         </section>

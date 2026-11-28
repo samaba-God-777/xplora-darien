@@ -28,7 +28,7 @@ use utoipa_scalar::{Scalar, Servable};
 
 use tower_http::services::ServeDir;
 
-use crate::{auth, bookings, destinations, errors::AppResult, gallery, guides, higgsfield, media, operations, packages, reviews, site, state::AppState};
+use crate::{auth, bookings, destinations, errors::AppResult, gallery, guides, higgsfield, media, operations, packages, payments, reviews, site, state::AppState};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -51,6 +51,7 @@ use crate::{auth, bookings, destinations, errors::AppResult, gallery, guides, hi
         operations::update_item, operations::add_movement, operations::finance, operations::add_expense, operations::delete_expense,
         packages::set_availability_range, packages::update_departure, site::public, site::admin_get, site::admin_update,
         reviews::submit, reviews::submit_form, reviews::public_list, reviews::destination_ratings, reviews::admin_list, reviews::moderate,
+        payments::lookup, payments::submit_proof, payments::admin_list, payments::admin_file, payments::admin_review,
         media::list, media::get, media::update, media::delete, media::upload, media::collections, media::upsert_collection, media::stats,
         higgsfield::status, higgsfield::update_settings, higgsfield::models, higgsfield::templates, higgsfield::upsert_template,
         higgsfield::presets, higgsfield::create, higgsfield::list, higgsfield::get, higgsfield::cancel, higgsfield::review,
@@ -67,6 +68,7 @@ use crate::{auth, bookings, destinations, errors::AppResult, gallery, guides, hi
         (name = "ai-studio", description = "XPLORA AI Video Studio (Higgsfield)"),
         (name = "site", description = "Contacto y páginas institucionales"),
         (name = "reviews", description = "Opiniones y testimonios"),
+        (name = "payments", description = "Pagos por Yappy o transferencia con comprobante"),
         (name = "operations", description = "Operación: panel, personal, inventario, cobros, gastos y ganancias"),
         (name = "auth", description = "Autenticación"),
         (name = "admin", description = "Panel administrativo (requiere JWT y permisos)"),
@@ -118,8 +120,13 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", post(auth::handlers::login))
         .route("/bookings", post(bookings::create))
         .route("/gallery/media/{id}/events", post(gallery::event))
-        .route("/reviews", post(reviews::submit));
+        .route("/reviews", post(reviews::submit))
+        .route("/payments/lookup", post(payments::lookup));
     // Opiniones con fotos: mismo límite por IP, pero con cuerpo de hasta ~12 MB.
+    let mut proof_uploads = Router::new()
+        .route("/payments/proof", post(payments::submit_proof))
+        .layer(DefaultBodyLimit::max(payments::MAX_FORM_BYTES))
+        .layer(RequestBodyLimitLayer::new(payments::MAX_FORM_BYTES));
     let mut review_uploads = Router::new()
         .route("/reviews/form", post(reviews::submit_form))
         .layer(DefaultBodyLimit::max(reviews::MAX_FORM_BYTES))
@@ -139,6 +146,7 @@ pub fn router(state: AppState) -> Router {
         };
         sensitive = sensitive.layer(GovernorLayer::new(conf()));
         review_uploads = review_uploads.layer(GovernorLayer::new(conf()));
+        proof_uploads = proof_uploads.layer(GovernorLayer::new(conf()));
     }
 
     let admin = Router::new()
@@ -168,6 +176,9 @@ pub fn router(state: AppState) -> Router {
         .route("/packages/{id}/departures/{dep_id}", axum::routing::patch(packages::update_departure))
         .route("/site", get(site::admin_get).put(site::admin_update))
         .route("/reviews", get(reviews::admin_list))
+        .route("/payments/proofs", get(payments::admin_list))
+        .route("/payments/proofs/{id}/file", get(payments::admin_file))
+        .route("/payments/proofs/{id}/review", post(payments::admin_review))
         .route("/reviews/{id}/moderate", post(reviews::moderate))
         .route("/bookings", get(bookings::admin_list))
         .route("/bookings/{id}", get(bookings::admin_get))
@@ -211,10 +222,17 @@ pub fn router(state: AppState) -> Router {
                 .merge(sensitive)
                 .layer(RequestBodyLimitLayer::new(256 * 1024))
                 .merge(review_uploads)
+                .merge(proof_uploads)
                 .nest("/admin", admin.merge(uploads)),
         )
         // Archivos propios (subidas, generados, pósters) con soporte de Range para streaming de video.
-        .nest_service("/files", ServeDir::new(&files_dir).precompressed_gzip())
+        // STORAGE_DIR/private (comprobantes de pago) nunca se sirve aquí: solo por la API de Admin.
+        .nest(
+            "/files",
+            Router::new()
+                .fallback_service(ServeDir::new(&files_dir).precompressed_gzip())
+                .layer(axum::middleware::from_fn(block_private_files)),
+        )
         .merge(Scalar::with_url("/docs", ApiDoc::openapi()))
         .route("/openapi.json", get(|| async { Json(ApiDoc::openapi()) }))
         .with_state(state)
@@ -228,4 +246,46 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
         .layer(PropagateRequestIdLayer::new(request_id.clone()))
         .layer(SetRequestIdLayer::new(request_id, MakeRequestUuid))
+}
+
+/// Impide servir `STORAGE_DIR/private/…` (comprobantes de pago) en `/files`.
+async fn block_private_files(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = req.uri().path().trim_start_matches('/');
+    // También bloquea variantes codificadas o con barras extra (p. ej. "%70rivate", "//private").
+    let decoded = percent_decode(path).to_ascii_lowercase();
+    if decoded.trim_start_matches('/').starts_with("private") {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(req).await
+}
+
+fn percent_decode(s: &str) -> String {
+    // Decodificación mínima de %XX (sin dependencias); los bytes no válidos se dejan tal cual.
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Some(b) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn percent_decode_handles_edge_cases() {
+        assert_eq!(super::percent_decode("%70rivate/x"), "private/x");
+        assert_eq!(super::percent_decode("a%2"), "a%2");
+        assert_eq!(super::percent_decode("%zz%é"), "%zz%é");
+        assert_eq!(super::percent_decode(""), "");
+    }
 }

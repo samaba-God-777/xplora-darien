@@ -14,10 +14,11 @@ use crate::{
 };
 
 /// Claves editables desde el panel (y que se publican, salvo `notify.email`).
-const PUBLIC_KEYS: [&str; 13] = [
+const PUBLIC_KEYS: [&str; 17] = [
     "contact.whatsapp", "contact.email", "contact.phone", "contact.address", "contact.name",
     "page.about", "page.cancellation", "page.privacy", "page.terms",
     "page.about.en", "page.cancellation.en", "page.privacy.en", "page.terms.en",
+    "payment.yappy", "payment.bank", "payment.notes", "payment.notes.en",
 ];
 const PRIVATE_KEYS: [&str; 1] = ["notify.email"];
 

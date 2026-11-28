@@ -3,13 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Boxes, CalendarCheck, MessageSquareQuote, Settings, Clapperboard, Images, LayoutDashboard, Loader2, LogOut, Map, Package, Users, Wallet } from "lucide-react";
+import { Boxes, CalendarCheck, Clapperboard, Images, LayoutDashboard, Loader2, LogOut, Map, MessageSquareQuote, Package, Receipt, Settings, Users, Wallet } from "lucide-react";
 import { BRAND_LOGO } from "@/lib/media";
 import { SessionProvider, useSession } from "./session";
 
 const NAV = [
   { href: "/admin", label: "Panel de control", icon: LayoutDashboard, perm: "bookings.read", exact: true },
   { href: "/admin/reservas", label: "Reservas", icon: CalendarCheck, perm: "bookings.read" },
+  { href: "/admin/pagos", label: "Pagos", icon: Receipt, perm: "finance.write" },
   { href: "/admin/finanzas", label: "Finanzas y ganancias", icon: Wallet, perm: "finance.read" },
   { href: "/admin/paquetes", label: "Paquetes y precios", icon: Package, perm: "packages.pricing" },
   { href: "/admin/personal", label: "Personal", icon: Users, perm: "staff.manage" },

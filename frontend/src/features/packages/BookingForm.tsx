@@ -127,6 +127,10 @@ export function BookingForm() {
             <dt className="text-earth-600">Total</dt>
             <dd>{done.price.priced ? `${done.price.currency} ${done.price.total}` : t("A cotizar", "On request")}</dd>
           </dl>
+          <p className="mt-6 rounded-2xl bg-forest-50 p-4 text-sm text-forest-900">
+            {t("Guarda tu código. Cuando confirmemos la disponibilidad podrás pagar por Yappy o transferencia y enviarnos el comprobante en ", "Keep your code. Once we confirm availability you can pay by Yappy or bank transfer and send us the receipt at ")}
+            <Link href={`/pagar?codigo=${encodeURIComponent(done.code)}`} className="font-semibold underline">{t("Pagar mi reserva", "Pay my booking")}</Link>.
+          </p>
           <Link href="/galeria" className="mt-8 inline-flex text-sm font-semibold text-forest-800 hover:underline">{t("Volver a la galería", "Back to the gallery")}</Link>
         </div>
       </main>
