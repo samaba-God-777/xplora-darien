@@ -7,6 +7,9 @@ import { ScrollHeadline } from "@/features/gallery/fx";
 import { LocaleSwitch, T } from "@/i18n/locale";
 
 const HERO_VIDEO = "instagram/videos/2026-11-09_DfiYvP4hpeX_reel.mp4";
+// Pantallas anchas: franja central 4:3 del mismo reel, mejorada con Real-ESRGAN (1600×1200). En vertical solo se ve
+// esa franja, así que recortarla da más nitidez sin el peso de un 4K completo.
+const HERO_VIDEO_WIDE = "instagram/videos/2026-11-09_DfiYvP4hpeX_hero-wide.mp4";
 const HERO_POSTER = "imagen/img3.webp";
 const FEATURED = ["cascada-arenal", "playa-muerto", "parque-nacional-darien", "el-embudo", "yaviza", "puerto-lara"];
 
@@ -17,14 +20,16 @@ export default function Home() {
       <section className="relative isolate flex min-h-[100svh] items-end overflow-hidden bg-forest-950 text-white">
         <video
           className="absolute inset-0 -z-10 h-full w-full object-cover"
-          src={mediaUrl(HERO_VIDEO)}
           poster={mediaUrl(HERO_POSTER)}
           autoPlay
           muted
           loop
           playsInline
           aria-hidden
-        />
+        >
+          <source src={mediaUrl(HERO_VIDEO_WIDE)} media="(min-aspect-ratio: 4/3)" type="video/mp4" />
+          <source src={mediaUrl(HERO_VIDEO)} type="video/mp4" />
+        </video>
         <div className="absolute inset-0 -z-10 bg-gradient-to-t from-forest-950 via-forest-950/40 to-forest-950/30" />
         <nav className="absolute inset-x-0 top-0 flex items-center justify-between px-5 py-4 sm:px-10">
           <Link href="/" className="flex items-center gap-3">
